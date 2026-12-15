@@ -1,0 +1,6 @@
+.env
+output/
+__pycache__/
+
+# n8n export contains hardcoded API keys - keep it out of git
+*.json
