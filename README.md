@@ -10,11 +10,11 @@ python main.py
 ```
 
 ## How to use it in Telegram
-| Send | Result |
-|---|---|
-| `https://youtu.be/VIDEO_ID (es)` | Dubbed audio, title and description, a Trello card, and the video's YouTube thumbnail translated |
-| **Photo** + caption `https://youtu.be/VIDEO_ID (es)` | Same, but it translates *your* thumbnail |
-| **Photo** + caption `(es)` | Thumbnail only |
+1. Send a YouTube link, e.g. `https://youtu.be/VIDEO_ID`. To translate your own thumbnail, attach the image and put the link in the caption. Send only a photo to translate just the thumbnail.
+2. The bot shows three buttons: **🇫🇷 French**, **🇵🇹 Portuguese** and **🇪🇸 Spanish**. Tap one.
+3. The job starts. You get the thumbnail first, then the dubbed audio and the title and description.
+
+Shortcut: end the message with the code (`(fr)`, `(pt)` or `(es)`) to skip the buttons.
 
 Tip: send the thumbnail **as a file** (not compressed) for the best quality.
 

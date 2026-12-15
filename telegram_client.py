@@ -11,7 +11,7 @@ MAX_TEXT = 4096
 
 
 def get_updates(offset: int | None, timeout: int = 50) -> list[dict]:
-    params = {"timeout": timeout, "allowed_updates": '["message"]'}
+    params = {"timeout": timeout, "allowed_updates": '["message","callback_query"]'}
     if offset is not None:
         params["offset"] = offset
     r = requests.get(f"{API}/getUpdates", params=params, timeout=timeout + 10)
@@ -25,6 +25,26 @@ def send_message(chat_id, text: str) -> None:
         requests.post(f"{API}/sendMessage",
                       data={"chat_id": chat_id, "text": text[i:i + MAX_TEXT]},
                       timeout=30).raise_for_status()
+
+
+def send_buttons(chat_id, text: str, buttons: list[list[tuple[str, str]]]) -> dict:
+    """buttons = rows of (label, callback_data). Returns the sent message."""
+    keyboard = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+    r = requests.post(f"{API}/sendMessage",
+                      json={"chat_id": chat_id, "text": text, "reply_markup": keyboard}, timeout=30)
+    r.raise_for_status()
+    return r.json()["result"]
+
+
+def answer_callback(callback_id: str, text: str = "") -> None:
+    requests.post(f"{API}/answerCallbackQuery",
+                  data={"callback_query_id": callback_id, "text": text}, timeout=30)
+
+
+def edit_message_text(chat_id, message_id: int, text: str) -> None:
+    """Replaces the message text and removes its buttons."""
+    requests.post(f"{API}/editMessageText",
+                  data={"chat_id": chat_id, "message_id": message_id, "text": text}, timeout=30)
 
 
 def send_audio(chat_id, path: str, title: str = "") -> None:
