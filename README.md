@@ -23,7 +23,7 @@ Tip: send the thumbnail **as a file** (not compressed) for the best quality.
 
 ## Flow
 1. Telegram message → "Your data received wait for 5-10 min"
-2. Thumbnail → OpenAI `gpt-image-2.6-flare` redraws it with the text in the target language → 1280x720 sent back
+2. Thumbnail → OpenAI `gpt-image-2.6-flare` redraws it with the text in the target language → sent back in the same shape (1280x720 horizontal, 1080x1920 vertical)
 3. RapidAPI (youtube-mp36) → mp3 link (polls until ready) → download
 4. Deepgram → transcript
 5. OpenAI → translated title + SEO description (JSON)

@@ -64,7 +64,6 @@ TRELLO_LIST_ID = _req("TRELLO_LIST_ID")
 # If the user sends a YouTube link WITHOUT attaching a thumbnail, fetch the
 # video's own thumbnail from YouTube and translate it anyway (true/false).
 THUMBNAIL_FROM_YOUTUBE_IF_MISSING = _opt("THUMBNAIL_FROM_YOUTUBE_IF_MISSING", "true").lower() == "true"
-THUMBNAIL_OUTPUT_SIZE = (1280, 720)  # YouTube recommended size
 
 # --- Misc ---------------------------------------------------------------------
 WORK_DIR = _opt("WORK_DIR", "output")

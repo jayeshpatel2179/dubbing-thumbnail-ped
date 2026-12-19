@@ -19,7 +19,24 @@ import pipeline
 import services
 import telegram_client as tg
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+class _RedactingFormatter(logging.Formatter):
+    """Hides API keys in logs (request errors contain the full URL, including tokens)."""
+    SECRETS = [s for s in (config.TELEGRAM_BOT_TOKEN, config.TRELLO_API_KEY, config.TRELLO_TOKEN,
+                           config.RAPIDAPI_KEY, config.DEEPGRAM_API_KEY, config.OPENAI_API_KEY,
+                           *(a["key"] for a in config.ELEVENLABS_ACCOUNTS)) if s]
+
+    def format(self, record):
+        text = super().format(record)
+        for secret in self.SECRETS:
+            text = text.replace(secret, "***")
+        return text
+
+
+_handler = logging.StreamHandler()
+_handler.setFormatter(_RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+logging.basicConfig(level=logging.INFO, handlers=[_handler])
 log = logging.getLogger("bot")
 
 # Languages offered as buttons: (code sent to ElevenLabs, button label)
@@ -158,6 +175,7 @@ def main() -> None:
         log.error("This bot token has a webhook set (probably the n8n Telegram Trigger): %s\n"
                   "Deactivate the n8n workflow, or use a different bot token, then restart.", hook)
         return
+    log.info("ElevenLabs accounts: %s", ", ".join(a["name"] for a in config.ELEVENLABS_ACCOUNTS))
     log.info("Bot started, waiting for messages...")
     offset = None
     while True:

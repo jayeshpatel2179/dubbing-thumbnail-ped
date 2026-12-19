@@ -9,7 +9,7 @@ import io
 import logging
 
 import requests
-from PIL import Image
+from PIL import Image, ImageOps
 
 import config
 from services import openai_client
@@ -29,20 +29,46 @@ def language_name(code: str) -> str:
     return LANG_NAMES.get(code.lower(), code)
 
 
+def plan_sizes(w: int, h: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    """(size to request from the model, final size), both in the source's own shape.
+
+    Horizontal -> 1280 wide (16:9 gives 1280x720), vertical -> 1920 tall (9:16 gives 1080x1920).
+    """
+    ratio = min(max(w / h, 1 / 3), 3)  # the model accepts at most 3:1
+    for standard in (16 / 9, 9 / 16):
+        if abs(ratio / standard - 1) < 0.03:  # almost 16:9 / 9:16 -> make it exact
+            ratio = standard
+    gen_long, out_long = (1536, 1280) if ratio >= 1 else (2048, 1920)
+
+    def size(long_side: int, step: int) -> tuple[int, int]:
+        short = long_side * min(ratio, 1 / ratio)
+        short = max(step, round(short / step) * step)
+        return (long_side, short) if ratio >= 1 else (short, long_side)
+
+    return size(gen_long, 16), size(out_long, 2)  # model needs multiples of 16
+
+
 def fetch_youtube_thumbnail(video_id: str) -> bytes | None:
     for name in ("maxresdefault", "sddefault", "hqdefault"):
         r = requests.get(f"https://img.youtube.com/vi/{video_id}/{name}.jpg", timeout=30)
         if r.ok and len(r.content) > 2000:  # YouTube returns a tiny placeholder when missing
-            return r.content
+            if name == "maxresdefault":
+                return r.content
+            # The smaller versions are 4:3 with black bars -> cut back to 16:9
+            img = Image.open(io.BytesIO(r.content)).convert("RGB")
+            buf = io.BytesIO()
+            ImageOps.fit(img, (img.width, round(img.width * 9 / 16))).save(buf, format="PNG")
+            return buf.getvalue()
     return None
 
 
 def translate_thumbnail(image_bytes: bytes, lang: str) -> tuple[bytes, str]:
-    """Returns (image_bytes, extension) of the 1280x720 thumbnail with its text translated."""
+    """Returns (image_bytes, extension) of the thumbnail with its text translated, in its original shape."""
     target = language_name(lang)
 
     # Normalise input to PNG for the API
-    src = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    src = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+    gen_size, out_size = plan_sizes(*src.size)
     buf = io.BytesIO()
     src.save(buf, format="PNG")
     buf.seek(0)
@@ -62,11 +88,11 @@ def translate_thumbnail(image_bytes: bytes, lang: str) -> tuple[bytes, str]:
         model=config.OPENAI_IMAGE_MODEL,
         image=buf,
         prompt=prompt,
-        size="1536x1024",
+        size=f"{gen_size[0]}x{gen_size[1]}",
         quality=config.OPENAI_IMAGE_QUALITY,
     )
     out = Image.open(io.BytesIO(base64.b64decode(resp.data[0].b64_json))).convert("RGB")
-    out = out.resize(config.THUMBNAIL_OUTPUT_SIZE, Image.LANCZOS)
+    out = ImageOps.fit(out, out_size, Image.LANCZOS)  # scales without ever stretching
 
     result = io.BytesIO()
     out.save(result, format="PNG", optimize=True)
