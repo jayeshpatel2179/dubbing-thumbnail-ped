@@ -38,7 +38,20 @@ OPENAI_IMAGE_MODEL = _opt("OPENAI_IMAGE_MODEL", "gpt-image-2.6-flare")
 OPENAI_IMAGE_QUALITY = _opt("OPENAI_IMAGE_QUALITY", "high")
 
 # --- ElevenLabs ---------------------------------------------------------------
-ELEVENLABS_API_KEY = _req("ELEVENLABS_API_KEY")
+
+
+def _elevenlabs_accounts() -> list[dict]:
+    """Reads ELEVENLABS_ACCOUNT_<n>_NAME / _KEY for n = 1..20.
+    Falls back to the single ELEVENLABS_API_KEY if no numbered account is set."""
+    accounts = []
+    for n in range(1, 21):
+        key = _opt(f"ELEVENLABS_ACCOUNT_{n}_KEY")
+        if key:
+            accounts.append({"name": _opt(f"ELEVENLABS_ACCOUNT_{n}_NAME") or f"Account {n}", "key": key})
+    return accounts or [{"name": "Default", "key": _req("ELEVENLABS_API_KEY")}]
+
+
+ELEVENLABS_ACCOUNTS = _elevenlabs_accounts()
 DUB_POLL_INTERVAL_SEC = int(_opt("DUB_POLL_INTERVAL_SEC", "150"))
 DUB_MAX_WAIT_SEC = int(_opt("DUB_MAX_WAIT_SEC", "3600"))
 

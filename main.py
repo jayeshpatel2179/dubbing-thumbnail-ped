@@ -4,16 +4,19 @@ Usage in Telegram:
   1. Send a YouTube link (optionally attach the thumbnail with the link as caption),
      or just a thumbnail photo.
   2. Tap a language button: French / Portuguese / Spanish.
-  3. The job starts.
+  3. Tap the ElevenLabs account to dub with (skipped for thumbnail-only requests).
+  4. The job starts.
 
-Shortcut: add the code at the end, e.g. "https://youtu.be/VIDEO_ID (es)", to skip the buttons.
+Shortcut: add the code at the end, e.g. "https://youtu.be/VIDEO_ID (es)", to skip the language buttons.
 """
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import config
 import pipeline
+import services
 import telegram_client as tg
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -28,14 +31,14 @@ LANGUAGES = [
 LANG_LABELS = dict(LANGUAGES)
 
 HELP = (
-    "Send a YouTube link and choose a language: French, Portuguese or Spanish.\n\n"
+    "Send a YouTube link and choose a language (French, Portuguese or Spanish), "
+    "then choose the ElevenLabs account to dub with.\n\n"
     "To translate the thumbnail too, attach the thumbnail image and put the link in the caption. "
     "Send only a photo to translate just the thumbnail."
 )
 
-# Requests waiting for a language choice: prompt message_id -> request
-_pending: dict[int, dict] = {}
-_pending_lock = threading.Lock()
+# Requests waiting for a button tap: (chat_id, prompt message_id) -> {video_id, file_id, lang}
+_pending: dict[tuple, dict] = {}
 
 
 def _image_file_id(msg: dict) -> str | None:
@@ -47,10 +50,10 @@ def _image_file_id(msg: dict) -> str | None:
     return None
 
 
-def _worker(chat_id, video_id, lang, file_id):
+def _worker(chat_id, video_id, lang, file_id, account):
     try:
         thumb = tg.download_file(file_id) if file_id else None
-        pipeline.run_job(chat_id, video_id, lang, thumb)
+        pipeline.run_job(chat_id, video_id, lang, thumb, account)
     except Exception as e:
         log.exception("Job failed")
         try:
@@ -59,9 +62,22 @@ def _worker(chat_id, video_id, lang, file_id):
             pass
 
 
-def _start_job(chat_id, video_id, lang, file_id) -> None:
+def _start_job(chat_id, video_id, lang, file_id, account=None) -> None:
     tg.send_message(chat_id, "Your data received wait for 5-10 min")
-    threading.Thread(target=_worker, args=(chat_id, video_id, lang, file_id), daemon=True).start()
+    threading.Thread(target=_worker, args=(chat_id, video_id, lang, file_id, account), daemon=True).start()
+
+
+def _account_buttons() -> list[list[tuple[str, str]]]:
+    """One button per ElevenLabs account, showing its remaining credits."""
+    accounts = config.ELEVENLABS_ACCOUNTS
+    with ThreadPoolExecutor(len(accounts)) as pool:
+        credits = list(pool.map(lambda a: services.credits_left(a["key"]), accounts))
+    return [[(a["name"] if c is None else f"{a['name']} ({c:,} left)", f"acc:{i}")]
+            for i, (a, c) in enumerate(zip(accounts, credits))]
+
+
+def _needs_account(video_id) -> bool:
+    return bool(video_id) and len(config.ELEVENLABS_ACCOUNTS) > 1
 
 
 def _allowed(chat_id) -> bool:
@@ -83,35 +99,57 @@ def handle_message(msg: dict) -> None:
         tg.send_message(chat_id, "Could not find a YouTube link or thumbnail.\n\n" + HELP)
         return
 
-    if lang:  # shortcut "(es)" given -> no need to ask
-        _start_job(chat_id, video_id, lang, file_id)
-        return
-
-    what = "video" if video_id else "thumbnail"
-    if video_id and file_id:
-        what = "video + thumbnail"
-    prompt = tg.send_buttons(chat_id, f"Got your {what}. Choose the language:",
-                             [[(label, f"lang:{code}") for code, label in LANGUAGES]])
-    with _pending_lock:
-        _pending[prompt["message_id"]] = {"video_id": video_id, "file_id": file_id}
+    if lang:  # shortcut "(es)" given -> no need to ask for the language
+        if not _needs_account(video_id):
+            _start_job(chat_id, video_id, lang, file_id)
+            return
+        prompt = tg.send_buttons(chat_id, f"Language: {LANG_LABELS.get(lang, lang)}\n"
+                                          "Choose the ElevenLabs account:", _account_buttons())
+    else:
+        what = "video" if video_id else "thumbnail"
+        if video_id and file_id:
+            what = "video + thumbnail"
+        prompt = tg.send_buttons(chat_id, f"Got your {what}. Choose the language:",
+                                 [[(label, f"lang:{code}") for code, label in LANGUAGES]])
+    _pending[(chat_id, prompt["message_id"])] = {"video_id": video_id, "file_id": file_id, "lang": lang}
 
 
 def handle_callback(cb: dict) -> None:
     msg = cb.get("message") or {}
     chat_id = msg.get("chat", {}).get("id")
-    data = cb.get("data", "")
-    if not chat_id or not _allowed(chat_id) or not data.startswith("lang:"):
+    kind, _, value = cb.get("data", "").partition(":")
+    if not chat_id or not _allowed(chat_id) or kind not in ("lang", "acc"):
         tg.answer_callback(cb["id"])
         return
-    lang = data.split(":", 1)[1]
-    with _pending_lock:
-        req = _pending.pop(msg["message_id"], None)
-    if req is None:  # already chosen, or bot restarted since the buttons were sent
+    message_id = msg["message_id"]
+    req = _pending.get((chat_id, message_id))
+    if req is None:  # already started, or bot restarted since the buttons were sent
         tg.answer_callback(cb["id"], "This request expired, please send the link again.")
         return
-    tg.answer_callback(cb["id"], LANG_LABELS.get(lang, lang))
-    tg.edit_message_text(chat_id, msg["message_id"], f"Language: {LANG_LABELS.get(lang, lang)}")
-    _start_job(chat_id, req["video_id"], lang, req["file_id"])
+    if (kind == "lang") != (req["lang"] is None):  # late second tap on the previous buttons
+        tg.answer_callback(cb["id"])
+        return
+
+    if kind == "lang":
+        label = LANG_LABELS.get(value, value)
+        tg.answer_callback(cb["id"], label)
+        if _needs_account(req["video_id"]):
+            tg.edit_message_text(chat_id, message_id,
+                                 f"Language: {label}\nChoose the ElevenLabs account:", _account_buttons())
+            req["lang"] = value
+            return
+        req["lang"], account, summary = value, None, f"Language: {label}"
+    else:
+        account = config.ELEVENLABS_ACCOUNTS[int(value)]
+        tg.answer_callback(cb["id"], account["name"])
+        summary = f"Language: {LANG_LABELS.get(req['lang'], req['lang'])}\nAccount: {account['name']}"
+
+    del _pending[(chat_id, message_id)]
+    try:
+        tg.edit_message_text(chat_id, message_id, summary)
+    except Exception:  # cosmetic only, still start the job
+        log.exception("Could not update the prompt message")
+    _start_job(chat_id, req["video_id"], req["lang"], req["file_id"], account)
 
 
 def main() -> None:

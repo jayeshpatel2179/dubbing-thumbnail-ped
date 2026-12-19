@@ -92,12 +92,25 @@ def generate_title_description(lang: str, original_title: str, transcript: str) 
 EL_BASE = "https://api.elevenlabs.io/v1/dubbing"
 
 
-def _el_headers() -> dict:
-    return {"xi-api-key": config.ELEVENLABS_API_KEY}
+def _el_headers(api_key: str) -> dict:
+    return {"xi-api-key": api_key}
 
 
-def submit_dub(audio: bytes, target_lang: str) -> str:
-    r = requests.post(EL_BASE, headers=_el_headers(),
+def credits_left(api_key: str) -> int | None:
+    """Remaining credits, or None if they can't be read (e.g. key lacks user_read)."""
+    try:
+        r = requests.get("https://api.elevenlabs.io/v1/user/subscription",
+                         headers=_el_headers(api_key), timeout=10)
+        r.raise_for_status()
+        data = r.json()
+        return data["character_limit"] - data["character_count"]
+    except Exception as e:
+        log.warning("Could not read ElevenLabs credits: %s", e)
+        return None
+
+
+def submit_dub(audio: bytes, target_lang: str, api_key: str) -> str:
+    r = requests.post(EL_BASE, headers=_el_headers(api_key),
                       files={"file": ("audio.mp3", audio, "audio/mpeg")},
                       data={"target_lang": target_lang, "source_lang": "auto",
                             "num_speakers": "0", "watermark": "false",
@@ -107,12 +120,12 @@ def submit_dub(audio: bytes, target_lang: str) -> str:
     return r.json()["dubbing_id"]
 
 
-def wait_for_dub(dubbing_id: str) -> None:
+def wait_for_dub(dubbing_id: str, api_key: str) -> None:
     waited = 0
     while waited <= config.DUB_MAX_WAIT_SEC:
         time.sleep(config.DUB_POLL_INTERVAL_SEC)
         waited += config.DUB_POLL_INTERVAL_SEC
-        r = requests.get(f"{EL_BASE}/{dubbing_id}", headers=_el_headers(), timeout=60)
+        r = requests.get(f"{EL_BASE}/{dubbing_id}", headers=_el_headers(api_key), timeout=60)
         r.raise_for_status()
         status = r.json().get("status")
         log.info("Dub %s status: %s (%ss)", dubbing_id, status, waited)
@@ -123,8 +136,8 @@ def wait_for_dub(dubbing_id: str) -> None:
     raise TimeoutError("ElevenLabs dubbing took too long")
 
 
-def download_dub(dubbing_id: str, lang: str) -> bytes:
-    r = requests.get(f"{EL_BASE}/{dubbing_id}/audio/{lang}", headers=_el_headers(),
+def download_dub(dubbing_id: str, lang: str, api_key: str) -> bytes:
+    r = requests.get(f"{EL_BASE}/{dubbing_id}/audio/{lang}", headers=_el_headers(api_key),
                      params={"format": "mp3"}, timeout=600)
     r.raise_for_status()
     return r.content

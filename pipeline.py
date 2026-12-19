@@ -32,7 +32,22 @@ def _safe(name: str) -> str:
     return re.sub(r"[^\w\-]+", "_", name)[:60] or "video"
 
 
-def run_job(chat_id, video_id: str | None, lang: str, thumb_bytes: bytes | None) -> None:
+def credits_message(name: str, before: int | None, after: int | None) -> str:
+    """Summary sent at the end of a job. `used` is the balance difference, so it also
+    includes anything else that spent credits on the same account during the dub."""
+    lines = [f"💳 ElevenLabs account: {name}"]
+    if after is None:
+        lines.append("Could not read the credit balance.")
+        return "\n".join(lines)
+    if before is not None and before >= after:  # before < after = monthly reset happened mid-job
+        lines.append(f"Used for this dub: {before - after:,} credits")
+    lines.append(f"Credits left: {after:,}")
+    return "\n".join(lines)
+
+
+def run_job(chat_id, video_id: str | None, lang: str, thumb_bytes: bytes | None,
+            account: dict | None = None) -> None:
+    """account = the chosen entry of config.ELEVENLABS_ACCOUNTS (None for thumbnail-only jobs)."""
     job_dir = os.path.join(config.WORK_DIR, f"{int(time.time())}_{video_id or 'thumb'}_{lang}")
     os.makedirs(job_dir, exist_ok=True)
 
@@ -79,9 +94,13 @@ def run_job(chat_id, video_id: str | None, lang: str, thumb_bytes: bytes | None)
 
     # ---------- 5. ElevenLabs dubbing ----------
     tg.send_message(chat_id, "🎙 Dubbing started, this takes a few minutes...")
-    dubbing_id = services.submit_dub(audio, lang)
-    services.wait_for_dub(dubbing_id)
-    dubbed = services.download_dub(dubbing_id, lang)
+    account = account or config.ELEVENLABS_ACCOUNTS[0]
+    log.info("Dubbing with ElevenLabs account: %s", account["name"])
+    # A dub can only be read back by the account that created it -> same key for all 3 calls
+    credits_before = services.credits_left(account["key"])
+    dubbing_id = services.submit_dub(audio, lang, account["key"])
+    services.wait_for_dub(dubbing_id, account["key"])
+    dubbed = services.download_dub(dubbing_id, lang, account["key"])
     dub_path = os.path.join(job_dir, f"{_safe(seo['title'] or original_title)}_{lang}.mp3")
     with open(dub_path, "wb") as f:
         f.write(dubbed)
@@ -97,4 +116,8 @@ def run_job(chat_id, video_id: str | None, lang: str, thumb_bytes: bytes | None)
     # ---------- 7. Send results ----------
     tg.send_audio(chat_id, dub_path, title=seo["title"] or original_title)
     tg.send_message(chat_id, seo_text)
+
+    # ---------- 8. Credits used / left ----------
+    credits_after = services.credits_left(account["key"])
+    tg.send_message(chat_id, credits_message(account["name"], credits_before, credits_after))
     log.info("Job done -> %s", job_dir)

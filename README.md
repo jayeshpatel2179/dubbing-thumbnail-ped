@@ -12,9 +12,12 @@ python main.py
 ## How to use it in Telegram
 1. Send a YouTube link, e.g. `https://youtu.be/VIDEO_ID`. To translate your own thumbnail, attach the image and put the link in the caption. Send only a photo to translate just the thumbnail.
 2. The bot shows three buttons: **🇫🇷 French**, **🇵🇹 Portuguese** and **🇪🇸 Spanish**. Tap one.
-3. The job starts. You get the thumbnail first, then the dubbed audio and the title and description.
+3. The bot shows your ElevenLabs accounts with the credits left on each. Tap the one to dub with. (Skipped for thumbnail-only requests, or if only one account is set.)
+4. The job starts. You get the thumbnail first, then the dubbed audio and the title and description.
 
-Shortcut: end the message with the code (`(fr)`, `(pt)` or `(es)`) to skip the buttons.
+Shortcut: end the message with the code (`(fr)`, `(pt)` or `(es)`) to skip the language buttons.
+
+Accounts are set in `.env` as `ELEVENLABS_ACCOUNT_1_NAME` / `ELEVENLABS_ACCOUNT_1_KEY`, then `_2_`, `_3_` and so on. Restart the bot after changing them.
 
 Tip: send the thumbnail **as a file** (not compressed) for the best quality.
 
@@ -27,6 +30,7 @@ Tip: send the thumbnail **as a file** (not compressed) for the best quality.
 6. ElevenLabs → submit dub → poll every 150 s → download dubbed mp3
 7. Trello card (title, description, translated thumbnail as cover)
 8. Telegram ← dubbed audio + title/description
+9. Telegram ← ElevenLabs credits used for this dub and credits left
 
 Each job's files are saved in `output/<timestamp>_<videoid>_<lang>/`.
 

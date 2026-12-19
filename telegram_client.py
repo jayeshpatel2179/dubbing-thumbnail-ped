@@ -27,11 +27,15 @@ def send_message(chat_id, text: str) -> None:
                       timeout=30).raise_for_status()
 
 
+def _keyboard(buttons: list[list[tuple[str, str]]]) -> dict:
+    """buttons = rows of (label, callback_data)"""
+    return {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+
+
 def send_buttons(chat_id, text: str, buttons: list[list[tuple[str, str]]]) -> dict:
-    """buttons = rows of (label, callback_data). Returns the sent message."""
-    keyboard = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+    """Sends a message with buttons and returns the sent message."""
     r = requests.post(f"{API}/sendMessage",
-                      json={"chat_id": chat_id, "text": text, "reply_markup": keyboard}, timeout=30)
+                      json={"chat_id": chat_id, "text": text, "reply_markup": _keyboard(buttons)}, timeout=30)
     r.raise_for_status()
     return r.json()["result"]
 
@@ -41,10 +45,12 @@ def answer_callback(callback_id: str, text: str = "") -> None:
                   data={"callback_query_id": callback_id, "text": text}, timeout=30)
 
 
-def edit_message_text(chat_id, message_id: int, text: str) -> None:
-    """Replaces the message text and removes its buttons."""
+def edit_message_text(chat_id, message_id: int, text: str,
+                      buttons: list[list[tuple[str, str]]] | None = None) -> None:
+    """Replaces the message text and its buttons (no buttons given = removes them)."""
     requests.post(f"{API}/editMessageText",
-                  data={"chat_id": chat_id, "message_id": message_id, "text": text}, timeout=30)
+                  json={"chat_id": chat_id, "message_id": message_id, "text": text,
+                        "reply_markup": _keyboard(buttons or [])}, timeout=30).raise_for_status()
 
 
 def send_audio(chat_id, path: str, title: str = "") -> None:
